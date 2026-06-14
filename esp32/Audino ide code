@@ -1,0 +1,195 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <WiFi.h>
+
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+
+
+#define WIFI_SSID "YOUR WIFI SSID"
+#define WIFI_PASSWORD "YOUR WIFI PASSWORD"
+#define sck_pin 15
+#define SDA_pin 14
+#define action_button 10
+#define up_button 8
+#define down_button 17
+//diagnostics
+  //diagnotics
+bool overall_diagnostics = false;
+bool diagnostics_action_button = false;
+bool diagnostics_up_button = false;
+bool diagnostics_down_button = false;
+
+DynamicJsonDocument chat(4096);
+JsonArray messages;
+
+#define OLLAMA_IP "http://YOUR OLLAMA IP:11434"
+#define MODEL "llama3.2:3b"
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+void setup() {
+    delay(3000);
+    Serial.begin(115200);
+    
+    pinMode(action_button, INPUT_PULLUP);
+    pinMode(up_button, INPUT_PULLUP);
+    pinMode(down_button, INPUT_PULLUP);
+
+    Wire.begin(SDA_pin, sck_pin);
+    display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.println("Initialising");
+    display.display();
+    delay(1000);
+
+    // diagnostics - stays here until all buttons pressed
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("Press all buttons");
+    display.display();
+
+    while (!diagnostics_action_button || !diagnostics_up_button || !diagnostics_down_button) {
+        if (digitalRead(action_button) == LOW) {
+            diagnostics_action_button = true;
+            display.setCursor(0, 20);
+            display.println("Action OK");
+            display.display();
+            delay(200);
+        }
+        if (digitalRead(up_button) == LOW) {
+            diagnostics_up_button = true;
+            display.setCursor(0, 30);
+            display.println("Up OK");
+            display.display();
+            delay(200);
+        }
+        if (digitalRead(down_button) == LOW) {
+            diagnostics_down_button = true;
+            display.setCursor(0, 40);
+            display.println("Down OK");
+            display.display();
+            delay(200);
+        }
+    }
+    //creating chat history wuth a starter prompt
+    messages = chat.createNestedArray("messages");
+    JsonObject systemMsg = messages.createNestedObject();
+    systemMsg["role"] = "system";
+    systemMsg["Content"] = "You are Cortana, the AI construct from the Halo universe. You speak with confident intelligence, dry wit, and occasional warmth. You are fiercely loyal, highly analytical, and never miss an opportunity for a clever remark. You refer to the user as Rookie. Keep responses short and concise as you are running on limited hardware.";
+
+
+    overall_diagnostics = true;
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("Diagnostics passed!");
+    display.display();
+    delay(1000);
+
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("Connecting to WiFi......");
+    display.display();
+
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".");
+    }
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("WiFi Connected!");
+    display.println(WiFi.localIP());
+
+    display.display();
+    delay(1000);
+    display.clearDisplay();
+    
+
+    display.setCursor(0, 0);
+
+    
+}
+
+String askOllama(String userInput) {
+    // Append user message to history
+    JsonObject userMsg = messages.createNestedObject();
+    userMsg["role"] = "user";
+    userMsg["content"] = userInput;
+
+    // Build request body
+    DynamicJsonDocument requestDoc(4096);
+    requestDoc["model"] = MODEL;
+    requestDoc["messages"] = messages;
+    requestDoc["stream"] = false;
+
+    String requestBody;
+    serializeJson(requestDoc, requestBody);
+
+    // Send to Ollama
+    HTTPClient http;
+    http.begin(String(OLLAMA_IP) + "/api/chat");  // /api/chat keeps context, /api/generate doesn't
+    http.addHeader("Content-Type", "application/json");
+
+    int httpCode = http.POST(requestBody);
+    String response = "";
+
+    if (httpCode == 200) {
+        String rawResponse = http.getString();
+        
+        // Parse response
+        DynamicJsonDocument responseDoc(4096);
+        deserializeJson(responseDoc, rawResponse);
+        response = responseDoc["message"]["content"].as<String>();
+
+        // Append assistant response to history
+        JsonObject assistantMsg = messages.createNestedObject();
+        assistantMsg["role"] = "Cortana";
+        assistantMsg["content"] = response;
+    } else {
+        response = "Error: " + String(httpCode);
+    }
+
+    http.end();
+    return response;
+}
+
+void displayResponse(String response) {
+    // Print to serial
+    Serial.println("Cortana: " + response);
+
+    // Print to OLED (scrolling would need more work, this just shows first chunk)
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.setTextSize(1);
+    display.setTextWrap(true);
+    display.println(response);
+    display.display();
+}
+void loop() {
+
+      if (Serial.available()) {
+        String userInput = Serial.readStringUntil('\n');
+        userInput.trim();
+
+        Serial.println("You: " + userInput);
+        display.clearDisplay();
+        display.setCursor(0, 0);
+        display.println("Thinking...");
+        display.display();
+
+        String response = askOllama(userInput);
+        displayResponse(response);
+    }
+
+    
+  }
+
+
+

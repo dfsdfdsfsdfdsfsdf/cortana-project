@@ -1,0 +1,5 @@
+ollama
+sounddevice
+scipy
+faster_whisper
+
